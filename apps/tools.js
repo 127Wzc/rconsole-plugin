@@ -2402,10 +2402,10 @@ export class tools extends plugin {
                 }
 
                 if (data.audioUrl != null) {
-                    await this.downBili(tempPath, data.videoUrl, data.audioUrl);
+                    await this.downBili(tempPath, data.videoUrls || data.videoUrl, data.audioUrls || data.audioUrl);
                 } else {
                     // 处理无音频的情况
-                    await downloadBFile(data.videoUrl, `${tempPath}.mp4`, _.throttle(
+                    await downloadBFile(data.videoUrls || data.videoUrl, `${tempPath}.mp4`, _.throttle(
                         value =>
                             logger.mark("视频下载进度", {
                                 data: value,
@@ -6084,8 +6084,8 @@ export class tools extends plugin {
      */
     async downBili(title, videoUrl, audioUrl) {
         const startTime = Date.now();
-        const videoCdn = new URL(videoUrl).hostname;
-        const audioCdn = new URL(audioUrl).hostname;
+        const videoCdn = new URL(Array.isArray(videoUrl) ? videoUrl[0] : videoUrl).hostname;
+        const audioCdn = new URL(Array.isArray(audioUrl) ? audioUrl[0] : audioUrl).hostname;
         logger.info(`[R插件][BILI下载] 开始下载 | 视频CDN: ${videoCdn} | 音频CDN: ${audioCdn}`);
 
         return Promise.all([

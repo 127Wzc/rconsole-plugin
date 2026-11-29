@@ -115,6 +115,25 @@ export function calculateFnval(qn, smartResolution = false) {
  * @returns {Promise<any>}
  */
 export async function downloadBFile(url, fullFileName, progressCallback, biliDownloadMethod = 0, videoDownloadConcurrency = 1) {
+    // The first URL is the preferred CDN; subsequent URLs are API-provided backups.
+    if (Array.isArray(url)) {
+        const candidates = [...new Set(url.filter(Boolean))];
+        if (!candidates.length) throw new Error('BILI下载: 无可用CDN地址');
+        let lastError;
+        for (let i = 0; i < candidates.length; i++) {
+            try {
+                return await downloadBFile(candidates[i], fullFileName, progressCallback, biliDownloadMethod, videoDownloadConcurrency);
+            } catch (error) {
+                lastError = error;
+                if (i === candidates.length - 1) break;
+                logger.warn(`[R插件][BILI下载] CDN下载失败 (${i + 1}/${candidates.length}): ${new URL(candidates[i]).hostname}, ${error.message}; 切换备用CDN`);
+                // Remove failed/partial data before attempting another CDN.
+                try { await fs.promises.unlink(fullFileName); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+                try { await fs.promises.unlink(fullFileName + '.aria2'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+            }
+        }
+        throw lastError;
+    }
     if (biliDownloadMethod === 0) {
         // 原生
         return normalDownloadBFile(url, fullFileName, progressCallback);
@@ -446,8 +465,9 @@ export async function getDownloadUrl(url, SESSDATA, qn, duration = 0, smartResol
             }
             const firstDurl = durlData[0];
             const videoUrl = selectAndAvoidMCdnUrl(firstDurl.url, firstDurl.backup_url || []);
+            const videoUrls = [videoUrl, firstDurl.url, ...(firstDurl.backup_url || [])];
             logger.info(`[R插件][BILI下载] 番剧DURL格式，大小: ${Math.round(firstDurl.size / 1024 / 1024)}MB, 时长: ${Math.round(firstDurl.length / 1000)}秒`);
-            return { videoUrl, audioUrl: null };
+            return { videoUrl, videoUrls, audioUrl: null };
         }
     } else {
         // 普通视频
@@ -500,11 +520,12 @@ export async function getDownloadUrl(url, SESSDATA, qn, duration = 0, smartResol
             }
 
             const videoUrl = selectAndAvoidMCdnUrl(currentDurl.url, currentDurl.backup_url || [], cdnMode);
+            const videoUrls = [videoUrl, currentDurl.url, ...(currentDurl.backup_url || [])];
             const durationSec = Math.round((currentDurl.length || 0) / 1000);
             const qualityDesc = supportFormats.find(f => f.quality === currentQuality)?.new_description || `QN${currentQuality}`;
 
             logger.info(`[R插件][BILI下载] ${isPreview ? '❗试看视频' : 'DURL视频'}: ${qualityDesc}, ${durationSec}秒`);
-            return { videoUrl, audioUrl: null, isPreview, previewDuration: durationSec, qualityDesc };
+            return { videoUrl, videoUrls, audioUrl: null, isPreview, previewDuration: durationSec, qualityDesc };
         }
     }
 
@@ -857,17 +878,20 @@ export async function getDownloadUrl(url, SESSDATA, qn, duration = 0, smartResol
     // 提取信息
     const { backupUrl: videoBackupUrl, baseUrl: videoBaseUrl } = videoData;
     const videoUrl = selectAndAvoidMCdnUrl(videoBaseUrl, videoBackupUrl, cdnMode);
+    const videoUrls = [videoUrl, videoBaseUrl, ...(videoBackupUrl || [])];
 
     // 音频处理 - 选择对应画质的音频流
     const audioData = audio?.[0];
     let audioUrl = null;
+    let audioUrls = [];
     if (audioData != null && audioData !== undefined) {
         const { backupUrl: audioBackupUrl, baseUrl: audioBaseUrl } = audioData;
         audioUrl = selectAndAvoidMCdnUrl(audioBaseUrl, audioBackupUrl, cdnMode);
+        audioUrls = [audioUrl, audioBaseUrl, ...(audioBackupUrl || [])];
         logger.debug(`[R插件][BILI下载] 音频码率: ${Math.round(audioData.bandwidth / 1024)}kbps`);
     }
 
-    return { videoUrl, audioUrl };
+    return { videoUrl, audioUrl, videoUrls, audioUrls };
 }
 
 /**
